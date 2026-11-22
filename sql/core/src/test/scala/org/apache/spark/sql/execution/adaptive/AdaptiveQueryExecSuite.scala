@@ -36,7 +36,7 @@ import org.apache.spark.sql.execution.columnar.{InMemoryTableScanExec, InMemoryT
 import org.apache.spark.sql.execution.command.DataWritingCommandExec
 import org.apache.spark.sql.execution.datasources.noop.NoopDataSource
 import org.apache.spark.sql.execution.datasources.v2.V2TableWriteExec
-import org.apache.spark.sql.execution.exchange.{BroadcastExchangeExec, ENSURE_REQUIREMENTS, Exchange, REPARTITION_BY_COL, REPARTITION_BY_NUM, ReusedExchangeExec, ShuffleExchangeExec, ShuffleExchangeLike, ShuffleOrigin}
+import org.apache.spark.sql.execution.exchange.{BroadcastExchangeExec, ENSURE_REQUIREMENTS, EnsureRequirements, Exchange, REPARTITION_BY_COL, REPARTITION_BY_NUM, ReusedExchangeExec, ShuffleExchangeExec, ShuffleExchangeLike, ShuffleOrigin}
 import org.apache.spark.sql.execution.joins.{BaseJoinExec, BroadcastHashJoinExec, BroadcastNestedLoopJoinExec, ShuffledHashJoinExec, ShuffledJoin, SortMergeJoinExec}
 import org.apache.spark.sql.execution.metric.SQLShuffleReadMetricsReporter
 import org.apache.spark.sql.execution.ui.{SparkListenerSQLAdaptiveExecutionUpdate, SparkListenerSQLAdaptiveSQLMetricUpdates, SparkListenerSQLExecutionStart}
@@ -808,6 +808,183 @@ class AdaptiveQueryExecSuite
         // Additional shuffle introduced, so disable the "OptimizeSkewedJoin" optimization
         checkSkewJoin(
           "SELECT key1 FROM skewData1 JOIN skewData2 ON key1 = key2 GROUP BY key1", false)
+      }
+    }
+  }
+
+  test("local skewed partition threshold override of adaptive skew join") {
+    val key = LocalAQEProperties.SkewedPartitionThresholdInBytes
+    val sc = spark.sparkContext
+    val query = "SELECT key1 FROM skewData1 JOIN skewData2 ON key1 = key2"
+
+    def withLocalThreshold[T](value: String)(body: => T): T = {
+      val original = sc.getLocalProperty(key)
+      try {
+        sc.setLocalProperty(key, value)
+        body
+      } finally {
+        sc.setLocalProperty(key, original)
+      }
+    }
+
+    def isSkewJoin(plan: SparkPlan): Boolean = {
+      val smj = findTopLevelSortMergeJoin(plan)
+      assert(smj.size == 1)
+      smj.head.isSkewJoin
+    }
+
+    withSQLConf(
+      SQLConf.ADAPTIVE_EXECUTION_ENABLED.key -> "true",
+      SQLConf.AUTO_BROADCASTJOIN_THRESHOLD.key -> "-1",
+      SQLConf.ADVISORY_PARTITION_SIZE_IN_BYTES.key -> "100") {
+      withTempView("skewData1", "skewData2") {
+        spark
+          .range(0, 1000, 1, 10)
+          .selectExpr("id % 3 as key1", "id as value1")
+          .createOrReplaceTempView("skewData1")
+        spark
+          .range(0, 1000, 1, 10)
+          .selectExpr("id % 1 as key2", "id as value2")
+          .createOrReplaceTempView("skewData2")
+
+        // The local override is absent: the SQLConf value is used.
+        withSQLConf(SQLConf.SKEW_JOIN_SKEWED_PARTITION_THRESHOLD.key -> "100") {
+          assert(isSkewJoin(runAdaptiveAndVerifyResult(query)._2))
+        }
+        withSQLConf(SQLConf.SKEW_JOIN_SKEWED_PARTITION_THRESHOLD.key -> "1GB") {
+          assert(!isSkewJoin(runAdaptiveAndVerifyResult(query)._2))
+        }
+
+        // A lower local override makes the join skewed although the SQLConf value would not.
+        withSQLConf(SQLConf.SKEW_JOIN_SKEWED_PARTITION_THRESHOLD.key -> "1GB") {
+          withLocalThreshold("100") {
+            assert(isSkewJoin(runAdaptiveAndVerifyResult(query)._2))
+          }
+          assert(sc.getLocalProperty(key) == null)
+        }
+
+        // A higher local override disables the skew handling although the SQLConf value would not.
+        withSQLConf(SQLConf.SKEW_JOIN_SKEWED_PARTITION_THRESHOLD.key -> "100") {
+          withLocalThreshold("1GB") {
+            assert(!isSkewJoin(runAdaptiveAndVerifyResult(query)._2))
+          }
+        }
+
+        // The value is captured when the adaptive plan is created, later changes are ignored.
+        withSQLConf(SQLConf.SKEW_JOIN_SKEWED_PARTITION_THRESHOLD.key -> "1GB") {
+          val df = withLocalThreshold("100") {
+            val df = sql(query)
+            // Creates the AdaptiveSparkPlanExec on this thread.
+            df.queryExecution.executedPlan
+            df
+          }
+          withLocalThreshold("1GB") {
+            df.collect()
+          }
+          assert(isSkewJoin(df.queryExecution.executedPlan))
+        }
+
+        // An invalid value fails early with a clear message.
+        withLocalThreshold("wrong") {
+          val e = intercept[IllegalArgumentException] {
+            sql(query).queryExecution.executedPlan
+          }
+          assert(e.getMessage.contains(key))
+          assert(e.getMessage.contains("'wrong'"))
+        }
+      }
+    }
+  }
+
+  test("local skewed partition threshold and factor overrides are used by getSkewThreshold") {
+    val mb = 1024L * 1024
+    val medianSize = 100 * mb
+    withSQLConf(
+      SQLConf.SKEW_JOIN_SKEWED_PARTITION_THRESHOLD.key -> "256MB",
+      SQLConf.SKEW_JOIN_SKEWED_PARTITION_FACTOR.key -> "1.5") {
+      val ensureRequirements = EnsureRequirements()
+      def threshold(overrides: LocalAQEOverrides, median: Long = medianSize): Long =
+        OptimizeSkewedJoin(ensureRequirements, overrides).getSkewThreshold(median)
+
+      // No override: the SQLConf absolute threshold (256MB) is larger than 1.5 * median.
+      assert(threshold(LocalAQEOverrides()) == 256 * mb)
+      // The override replaces the absolute threshold; the relative one (150MB) is still larger.
+      val mb128 = LocalAQEOverrides(skewedPartitionThresholdInBytes = Some(128 * mb))
+      assert(threshold(mb128) == 150 * mb)
+      assert(threshold(mb128, median = 1) == 128 * mb)
+      // The factor override replaces the SQLConf factor.
+      assert(threshold(mb128.copy(skewedPartitionFactor = Some(5.0))) == 500 * mb)
+      assert(threshold(mb128.copy(skewedPartitionFactor = Some(0.0))) == 128 * mb)
+      assert(threshold(LocalAQEOverrides(skewedPartitionFactor = Some(5.0))) == 500 * mb)
+    }
+  }
+
+  test("local AQE overrides are parsed and validated") {
+    val sc = spark.sparkContext
+    val keys = Seq(
+      LocalAQEProperties.SkewedPartitionThresholdInBytes,
+      LocalAQEProperties.SkewedPartitionFactor,
+      LocalAQEProperties.AdvisoryPartitionSizeInBytes)
+    val originals = keys.map(sc.getLocalProperty)
+    try {
+      keys.foreach(sc.setLocalProperty(_, null))
+      assert(LocalAQEProperties.capture(sc) == LocalAQEOverrides())
+
+      sc.setLocalProperty(LocalAQEProperties.SkewedPartitionThresholdInBytes, "128MB")
+      sc.setLocalProperty(LocalAQEProperties.SkewedPartitionFactor, "2.5")
+      sc.setLocalProperty(LocalAQEProperties.AdvisoryPartitionSizeInBytes, "1m")
+      assert(LocalAQEProperties.capture(sc) == LocalAQEOverrides(
+        skewedPartitionThresholdInBytes = Some(128L * 1024 * 1024),
+        skewedPartitionFactor = Some(2.5),
+        advisoryPartitionSizeInBytes = Some(1024L * 1024)))
+
+      Seq(
+        LocalAQEProperties.SkewedPartitionThresholdInBytes -> "wrong",
+        LocalAQEProperties.SkewedPartitionFactor -> "wrong",
+        LocalAQEProperties.SkewedPartitionFactor -> "-1",
+        LocalAQEProperties.AdvisoryPartitionSizeInBytes -> "wrong",
+        LocalAQEProperties.AdvisoryPartitionSizeInBytes -> "0").foreach { case (key, value) =>
+        keys.foreach(sc.setLocalProperty(_, null))
+        sc.setLocalProperty(key, value)
+        val e = intercept[IllegalArgumentException](LocalAQEProperties.capture(sc, Some(7L)))
+        assert(e.getMessage.contains(key) && e.getMessage.contains(s"'$value'"))
+        assert(e.getMessage.contains("execution id: 7"))
+      }
+    } finally {
+      keys.zip(originals).foreach { case (key, value) => sc.setLocalProperty(key, value) }
+    }
+  }
+
+  test("local advisory partition size override is used by the AQE rules") {
+    val sc = spark.sparkContext
+    val key = LocalAQEProperties.AdvisoryPartitionSizeInBytes
+    val original = sc.getLocalProperty(key)
+    withSQLConf(
+      SQLConf.ADAPTIVE_EXECUTION_ENABLED.key -> "true",
+      SQLConf.AUTO_BROADCASTJOIN_THRESHOLD.key -> "-1",
+      SQLConf.COALESCE_PARTITIONS_MIN_PARTITION_NUM.key -> "1",
+      SQLConf.COALESCE_PARTITIONS_PARALLELISM_FIRST.key -> "false",
+      SQLConf.COALESCE_PARTITIONS_MIN_PARTITION_SIZE.key -> "1",
+      SQLConf.SHUFFLE_PARTITIONS.key -> "10") {
+      def numShufflePartitions(): Int = {
+        val df = spark.range(0, 10000, 1, 10).selectExpr("id % 100 as k").repartition(col("k"))
+        df.collect()
+        val reads = collect(stripAQEPlan(df.queryExecution.executedPlan)) {
+          case r: AQEShuffleReadExec => r
+        }
+        assert(reads.size == 1)
+        reads.head.partitionSpecs.size
+      }
+
+      try {
+        // A huge advisory size coalesces everything into one partition ...
+        sc.setLocalProperty(key, "1GB")
+        assert(numShufflePartitions() == 1)
+        // ... while a tiny one keeps (almost) all of them.
+        sc.setLocalProperty(key, "1")
+        assert(numShufflePartitions() > 1)
+      } finally {
+        sc.setLocalProperty(key, original)
       }
     }
   }

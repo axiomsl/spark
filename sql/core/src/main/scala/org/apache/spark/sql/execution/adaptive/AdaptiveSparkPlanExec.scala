@@ -107,6 +107,15 @@ case class AdaptiveSparkPlanExec(
       case _ => SimpleCostEvaluator(conf.getConf(SQLConf.ADAPTIVE_FORCE_OPTIMIZE_SKEWED_JOIN))
     }
 
+  // The per-query overrides of AQE settings. They are captured eagerly (not lazily) from the local
+  // properties of the thread that creates this plan, because AQE may later run on a different
+  // driver thread.
+  @transient private val localOverrides: LocalAQEOverrides = {
+    val overrides = LocalAQEProperties.capture(context.session.sparkContext, getExecutionId)
+    logDebug(s"Captured local AQE overrides: $overrides")
+    overrides
+  }
+
   // A list of physical plan rules to be applied before creation of query stages. The physical
   // plan should reach a final status of query stages (i.e., no more addition or removal of
   // Exchange nodes) after running these rules.
@@ -129,7 +138,7 @@ case class AdaptiveSparkPlanExec(
       RemoveRedundantSorts,
       RemoveRedundantWindowGroupLimits,
       DisableUnnecessaryBucketedScan,
-      OptimizeSkewedJoin(ensureRequirements)
+      OptimizeSkewedJoin(ensureRequirements, localOverrides)
     ) ++ context.session.sessionState.adaptiveRulesHolder.queryStagePrepRules
   }
 
@@ -138,8 +147,8 @@ case class AdaptiveSparkPlanExec(
   @transient private val queryStageOptimizerRules: Seq[Rule[SparkPlan]] = Seq(
     PlanAdaptiveDynamicPruningFilters(this),
     ReuseAdaptiveSubquery(context.subqueryCache),
-    OptimizeSkewInRebalancePartitions,
-    CoalesceShufflePartitions(context.session),
+    OptimizeSkewInRebalancePartitions(localOverrides),
+    CoalesceShufflePartitions(context.session, localOverrides),
     // `OptimizeShuffleWithLocalRead` needs to make use of 'AQEShuffleReadExec.partitionSpecs'
     // added by `CoalesceShufflePartitions`, and must be executed after it.
     OptimizeShuffleWithLocalRead
