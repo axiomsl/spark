@@ -31,7 +31,10 @@ import org.apache.spark.util.Utils
  * A rule to coalesce the shuffle partitions based on the map output statistics, which can
  * avoid many small reduce tasks that hurt performance.
  */
-case class CoalesceShufflePartitions(session: SparkSession) extends AQEShuffleReadRule {
+case class CoalesceShufflePartitions(
+    session: SparkSession,
+    localOverrides: LocalAQEOverrides = LocalAQEOverrides())
+  extends AQEShuffleReadRule {
 
   override def conf: SQLConf = session.sessionState.conf
 
@@ -132,7 +135,9 @@ case class CoalesceShufflePartitions(session: SparkSession) extends AQEShuffleRe
     if (coalesceGroup.hasExplodingJoin) {
       return conf.getConf(SQLConf.COALESCE_PARTITIONS_MIN_PARTITION_SIZE)
     }
-    val defaultAdvisorySize = conf.getConf(SQLConf.ADVISORY_PARTITION_SIZE_IN_BYTES)
+    val defaultAdvisorySize = localOverrides.advisoryPartitionSizeInBytes.getOrElse {
+      conf.getConf(SQLConf.ADVISORY_PARTITION_SIZE_IN_BYTES)
+    }
     coalesceGroup.shuffleStages match {
       case Seq(stage) =>
         stage.shuffleStage.advisoryPartitionSize.getOrElse(defaultAdvisorySize)

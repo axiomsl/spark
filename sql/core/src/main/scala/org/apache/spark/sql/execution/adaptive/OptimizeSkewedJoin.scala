@@ -53,17 +53,25 @@ import org.apache.spark.util.Utils
  * (L3, R3-1), (L3, R3-2),
  * (L4-1, R4-1), (L4-2, R4-1), (L4-1, R4-2), (L4-2, R4-2)
  */
-case class OptimizeSkewedJoin(ensureRequirements: EnsureRequirements)
+case class OptimizeSkewedJoin(
+    ensureRequirements: EnsureRequirements,
+    localOverrides: LocalAQEOverrides = LocalAQEOverrides())
   extends Rule[SparkPlan] {
 
   /**
    * A partition is considered as a skewed partition if its size is larger than the median
    * partition size * SKEW_JOIN_SKEWED_PARTITION_FACTOR and also larger than
    * SKEW_JOIN_SKEWED_PARTITION_THRESHOLD. Thus we pick the larger one as the skew threshold.
+   * Both the absolute threshold and the factor can be overridden per query by `localOverrides`.
    */
   def getSkewThreshold(medianSize: Long): Long = {
-    conf.getConf(SQLConf.SKEW_JOIN_SKEWED_PARTITION_THRESHOLD).max(
-      (medianSize * conf.getConf(SQLConf.SKEW_JOIN_SKEWED_PARTITION_FACTOR)).toLong)
+    val absoluteThreshold = localOverrides.skewedPartitionThresholdInBytes.getOrElse {
+      conf.getConf(SQLConf.SKEW_JOIN_SKEWED_PARTITION_THRESHOLD)
+    }
+    val factor = localOverrides.skewedPartitionFactor.getOrElse {
+      conf.getConf(SQLConf.SKEW_JOIN_SKEWED_PARTITION_FACTOR)
+    }
+    absoluteThreshold.max((medianSize * factor).toLong)
   }
 
   /**
@@ -72,7 +80,9 @@ case class OptimizeSkewedJoin(ensureRequirements: EnsureRequirements)
    * advisory partition size if avg size is smaller than it.
    */
   private def targetSize(sizes: Array[Long], skewThreshold: Long): Long = {
-    val advisorySize = conf.getConf(SQLConf.ADVISORY_PARTITION_SIZE_IN_BYTES)
+    val advisorySize = localOverrides.advisoryPartitionSizeInBytes.getOrElse {
+      conf.getConf(SQLConf.ADVISORY_PARTITION_SIZE_IN_BYTES)
+    }
     val nonSkewSizes = sizes.filter(_ <= skewThreshold)
     if (nonSkewSizes.isEmpty) {
       advisorySize
@@ -220,6 +230,11 @@ case class OptimizeSkewedJoin(ensureRequirements: EnsureRequirements)
     if (!conf.getConf(SQLConf.SKEW_JOIN_ENABLED)) {
       return plan
     }
+
+    logDebug(s"Skew join configuration: overrides=$localOverrides, " +
+      s"sqlConf(threshold=${conf.getConf(SQLConf.SKEW_JOIN_SKEWED_PARTITION_THRESHOLD)}, " +
+      s"factor=${conf.getConf(SQLConf.SKEW_JOIN_SKEWED_PARTITION_FACTOR)}, " +
+      s"advisorySize=${conf.getConf(SQLConf.ADVISORY_PARTITION_SIZE_IN_BYTES)})")
 
     // We try to optimize every skewed sort-merge/shuffle-hash joins in the query plan. If this
     // introduces extra shuffles, we give up the optimization and return the original query plan, or
