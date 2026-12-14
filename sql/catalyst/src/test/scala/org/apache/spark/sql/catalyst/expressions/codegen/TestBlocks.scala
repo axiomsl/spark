@@ -18,15 +18,16 @@
 package org.apache.spark.sql.catalyst.expressions.codegen
 
 /**
- * The strip-margin-remover compiler plugin strips the margin of each `code"..."` block in main sources at compile
- * time, so `Block.toString` does not strip it at runtime. Test sources are compiled without the plugin, so a test
- * that writes a margined block strips it with `stripMarginForTests`, as the plugin does.
+ * The strip-margin-remover compiler plugin strips the margin of each `code"..."` block in main
+ * sources at compile time, so `Block.toString` does not strip it at runtime. Test sources are
+ * compiled without the plugin, so a test that writes a margined block strips it with
+ * `stripMarginForTests`, as the plugin does.
  */
 object TestBlocks {
   implicit class TestBlockOps(val block: Block) extends AnyVal {
     def stripMarginForTests: Block = stripMarginForTests('|')
 
-    /** This block with the margin stripped from its code parts; block inputs are left as they are. */
+    /** This block with its code parts stripped of their margin; block inputs are kept as is. */
     def stripMarginForTests(marginChar: Char): Block = block match {
       case CodeBlock(codeParts, blockInputs) =>
         val stripped = codeParts.zipWithIndex.map {
@@ -34,8 +35,11 @@ object TestBlocks {
           case (part, _) =>
             // A part after a block input does not start a line, so its first line is kept as it is.
             val lineEnd = part.indexOf('\n')
-            if (lineEnd < 0) part
-            else part.substring(0, lineEnd + 1) + part.substring(lineEnd + 1).stripMargin(marginChar)
+            if (lineEnd < 0) {
+              part
+            } else {
+              part.substring(0, lineEnd + 1) + part.substring(lineEnd + 1).stripMargin(marginChar)
+            }
         }
         CodeBlock(stripped, blockInputs)
       case other => other

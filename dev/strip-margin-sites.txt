@@ -2,6 +2,6 @@
 # ("margined ... stripped") or keeps a .stripMargin for runtime ("kept for runtime"), as
 # <file>: <what>: <enclosing definition>: <source line>.
 # Checked by dev/check-strip-margin-sites.py; review a new site, then run it with --update.
-common/utils/src/main/scala/org/apache/spark/internal/Logging.scala: kept for runtime: MessageWithContext.stripMargin: def stripMargin: MessageWithContext = copy(message = message.stripMargin) // strip-margin-remover:runtime
+common/utils/src/main/scala/org/apache/spark/internal/Logging.scala: kept for runtime: MessageWithContext.stripMargin: copy(message = message.stripMargin) // strip-margin-remover:runtime
 examples/src/main/scala/org/apache/spark/examples/mllib/LDAExample.scala: kept for runtime: Params.preprocess: stopWordText.flatMap(_.stripMargin.split("\\s+")) // strip-margin-remover:runtime
 sql/catalyst/src/main/scala/org/apache/spark/sql/catalyst/expressions/regexpExpressions.scala: margined interpolation stripped: RegExpExtractAll.doGenCode: s"""
