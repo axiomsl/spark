@@ -207,7 +207,7 @@ object LDAExample {
       Array.empty[String]
     } else {
       val stopWordText = sc.textFile(stopwordFile).collect()
-      stopWordText.flatMap(_.stripMargin.split("\\s+"))
+      stopWordText.flatMap(_.stripMargin.split("\\s+")) // strip-margin-remover:runtime
     }
     val tokenizer = new RegexTokenizer()
       .setInputCol("docs")
