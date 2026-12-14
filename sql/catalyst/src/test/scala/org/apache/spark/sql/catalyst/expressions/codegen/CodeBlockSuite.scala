@@ -19,6 +19,7 @@ package org.apache.spark.sql.catalyst.expressions.codegen
 
 import org.apache.spark.{SparkException, SparkFunSuite}
 import org.apache.spark.sql.catalyst.expressions.codegen.Block._
+import org.apache.spark.sql.catalyst.expressions.codegen.TestBlocks._
 import org.apache.spark.sql.types.IntegerType
 
 class CodeBlockSuite extends SparkFunSuite {
@@ -55,7 +56,7 @@ class CodeBlockSuite extends SparkFunSuite {
     val code1 =
       code"""
            |boolean $isNull = false;
-           |int $value = ${JavaCode.defaultLiteral(IntegerType)};""".stripMargin
+           |int $value = ${JavaCode.defaultLiteral(IntegerType)};""".stripMarginForTests
     val expected =
       s"""
         |boolean expr1_isNull = false;
@@ -65,7 +66,7 @@ class CodeBlockSuite extends SparkFunSuite {
     val code2 =
       code"""
            >boolean $isNull = false;
-           >int $value = ${JavaCode.defaultLiteral(IntegerType)};""".stripMargin('>')
+           >int $value = ${JavaCode.defaultLiteral(IntegerType)};""".stripMarginForTests('>')
     assert(code2.toString == expected)
   }
 
@@ -76,7 +77,7 @@ class CodeBlockSuite extends SparkFunSuite {
       code"""
            |boolean $isNull = false;
            |int $value = -1;
-          """.stripMargin
+          """.stripMarginForTests
     val exprValues = code.asInstanceOf[CodeBlock].blockInputs.collect {
       case e: ExprValue => e
     }.toSet
@@ -94,10 +95,10 @@ class CodeBlockSuite extends SparkFunSuite {
     val code =
       code"""
            |boolean $isNull1 = false;
-           |int $value1 = -1;""".stripMargin +
+           |int $value1 = -1;""".stripMarginForTests +
       code"""
            |boolean $isNull2 = true;
-           |int $value2 = $literal;""".stripMargin
+           |int $value2 = $literal;""".stripMarginForTests
 
     val expected =
       """
@@ -136,7 +137,7 @@ class CodeBlockSuite extends SparkFunSuite {
            |callFunc(int $expr) {
            |  boolean $isNull = false;
            |  int $exprInFunc = $expr + 1;
-           |}""".stripMargin
+           |}""".stripMarginForTests
 
     val aliasedParam = JavaCode.variable("aliased", expr.javaType)
 
@@ -149,7 +150,7 @@ class CodeBlockSuite extends SparkFunSuite {
            |callFunc(int $aliasedParam) {
            |  boolean $isNull = false;
            |  int $exprInFunc = $aliasedParam + 1;
-           |}""".stripMargin
+           |}""".stripMarginForTests
     assert(aliasedCode.toString == expected.toString)
   }
 
@@ -164,7 +165,7 @@ class CodeBlockSuite extends SparkFunSuite {
            |$funcName(int $expr) {
            |  boolean $isNull = false;
            |  int $exprInFunc = $expr + 1;
-           |}""".stripMargin
+           |}""".stripMarginForTests
     }
 
     val aliasedParam = JavaCode.variable("aliased", expr.javaType)
@@ -181,21 +182,21 @@ class CodeBlockSuite extends SparkFunSuite {
         |callFunc1(int aliased) {
         |  boolean expr1_isNull = false;
         |  int expr1 = aliased + 1;
-        |}""".stripMargin
+        |}""".stripMarginForTests
 
     val expected2 =
       code"""
         |callFunc2(int aliased) {
         |  boolean expr1_isNull = false;
         |  int expr1 = aliased + 1;
-        |}""".stripMargin
+        |}""".stripMarginForTests
 
     val expected3 =
       code"""
         |callFunc3(int aliased) {
         |  boolean expr1_isNull = false;
         |  int expr1 = aliased + 1;
-        |}""".stripMargin
+        |}""".stripMarginForTests
 
     val exprValues = transformedBlock.children.flatMap { block =>
       block.asInstanceOf[CodeBlock].blockInputs.collect {

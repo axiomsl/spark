@@ -331,9 +331,8 @@ case class ToCharacter(left: Expression, right: Expression)
          |if (!${ev.isNull}) {
          |  ${ev.value} = $builder.format(${eval.value});
          |}
-      """
-    val stripped = result.stripMargin
-    ev.copy(code = stripped)
+      """.stripMargin
+    ev.copy(code = result)
   }
   override protected def withNewChildrenInternal(
       newLeft: Expression, newRight: Expression): ToCharacter =

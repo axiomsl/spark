@@ -83,7 +83,7 @@ case class MessageWithContext(message: String, context: java.util.Map[String, St
     MessageWithContext(message + mdc.message, resultMap)
   }
 
-  def stripMargin: MessageWithContext = copy(message = message.stripMargin)
+  def stripMargin: MessageWithContext = copy(message = message.stripMargin) // strip-margin-remover:runtime
 }
 
 /**

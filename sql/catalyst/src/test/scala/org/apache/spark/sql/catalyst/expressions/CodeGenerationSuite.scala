@@ -28,6 +28,7 @@ import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.catalyst.dsl.expressions._
 import org.apache.spark.sql.catalyst.expressions.codegen._
 import org.apache.spark.sql.catalyst.expressions.codegen.Block._
+import org.apache.spark.sql.catalyst.expressions.codegen.TestBlocks._
 import org.apache.spark.sql.catalyst.expressions.objects._
 import org.apache.spark.sql.catalyst.util.{ArrayBasedMapData, DateTimeUtils}
 import org.apache.spark.sql.catalyst.util.DateTimeTestUtils.LA
@@ -650,7 +651,7 @@ case class HugeCodeIntExpression(value: Int) extends LeafExpression {
          |}
          |boolean ${ev.isNull} = false;
          |int ${ev.value} = $value;
-       """.stripMargin
+       """.stripMarginForTests
     ev.copy(code = code)
   }
 }
