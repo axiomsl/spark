@@ -1057,7 +1057,8 @@ object SQLConf {
     .doc("When true, the query optimizer will infer and propagate data constraints in the query " +
       "plan to optimize them. Constraint propagation can sometimes be computationally expensive " +
       "for certain kinds of query plans (such as those with a large number of predicates and " +
-      "aliases) which might negatively impact overall runtime.")
+      "aliases) which might negatively impact overall runtime. A SparkContext local property " +
+      "with the same key overrides this value for the queries of the current thread.")
     .version("2.2.0")
     .booleanConf
     .createWithDefault(true)
@@ -6162,7 +6163,19 @@ class SQLConf extends Serializable with Logging with SqlApiConf {
 
   override def caseSensitiveAnalysis: Boolean = getConf(SQLConf.CASE_SENSITIVE)
 
-  def constraintPropagationEnabled: Boolean = getConf(CONSTRAINT_PROPAGATION_ENABLED)
+  /**
+   * A `SparkContext` local property with the key of [[CONSTRAINT_PROPAGATION_ENABLED]] takes
+   * precedence over the session value. Plan constraints are cached per plan node, so a node keeps
+   * the value that was in effect when its constraints were first computed.
+   *
+   * @throws IllegalArgumentException if the local property is not a boolean.
+   */
+  def constraintPropagationEnabled: Boolean = {
+    SparkContext.getActive
+      .flatMap(sc => Option(sc.getLocalProperty(CONSTRAINT_PROPAGATION_ENABLED.key)))
+      .map(CONSTRAINT_PROPAGATION_ENABLED.valueConverter)
+      .getOrElse(getConf(CONSTRAINT_PROPAGATION_ENABLED))
+  }
 
   def escapedStringLiterals: Boolean = getConf(ESCAPED_STRING_LITERALS)
 
