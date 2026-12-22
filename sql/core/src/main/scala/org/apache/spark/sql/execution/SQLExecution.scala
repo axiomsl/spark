@@ -295,6 +295,13 @@ object SQLExecution extends Logging {
   }
 
   /**
+   * SQL configs that a local property of the same key overrides on the driver. They are not
+   * overwritten by the session value in [[withSQLConfPropagated]] when the local property is set.
+   */
+  private val localOverridableConfs: Set[String] =
+    Set(SQLConf.CONSTRAINT_PROPAGATION_ENABLED.key)
+
+  /**
    * Wrap an action with specified SQL configs. These configs will be propagated to the executor
    * side via job local properties.
    */
@@ -304,7 +311,8 @@ object SQLExecution extends Logging {
     // the executor side.
     val allConfigs = sparkSession.sessionState.conf.getAllConfs
     val originalLocalProps = allConfigs.collect {
-      case (key, value) if key.startsWith("spark") =>
+      case (key, value) if key.startsWith("spark") &&
+          !(localOverridableConfs.contains(key) && sc.getLocalProperty(key) != null) =>
         val originalValue = sc.getLocalProperty(key)
         sc.setLocalProperty(key, value)
         (key, originalValue)
