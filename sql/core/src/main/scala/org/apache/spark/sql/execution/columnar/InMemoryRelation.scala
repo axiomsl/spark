@@ -288,18 +288,23 @@ case class CachedRDDBuilder(
     }
   }
 
-  def isCachedColumnBuffersLoaded: Boolean = synchronized {
-    _cachedColumnBuffers != null && isCachedRDDLoaded
+  // Not synchronized: `cachedColumnBuffers` holds the monitor while the cached plan is executed,
+  // and a status probe must not wait for that. The buffers are read once, so a concurrent
+  // `clearCache` cannot null them between the check and their use. While a build is running
+  // the buffers are not published yet and the answer is false.
+  def isCachedColumnBuffersLoaded: Boolean = {
+    val buffers = _cachedColumnBuffers
+    buffers != null && isCachedRDDLoaded(buffers)
   }
 
-  private def isCachedRDDLoaded: Boolean = {
+  private def isCachedRDDLoaded(buffers: RDD[CachedBatch]): Boolean = {
     _cachedColumnBuffersAreLoaded || {
       // We must make sure the statistics of `sizeInBytes` and `rowCount` are accurate if
       // `isCachedRDDLoaded` return true. Otherwise, AQE would do a wrong optimization,
       // e.g., convert a non-empty plan to empty local relation if `rowCount` is 0.
       // Because the statistics is based on accumulator, here we use an extra accumulator to
       // track if all partitions are materialized.
-      val rddLoaded = _cachedColumnBuffers.partitions.length == materializedPartitions.value
+      val rddLoaded = buffers.partitions.length == materializedPartitions.value
       if (rddLoaded) {
         _cachedColumnBuffersAreLoaded = rddLoaded
       }
