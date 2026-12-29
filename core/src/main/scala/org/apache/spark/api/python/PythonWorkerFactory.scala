@@ -311,8 +311,8 @@ private[spark] class PythonWorkerFactory(
             |your PYTHONPATH:
             |  $pythonPath
             |Also, check if you have a sitecustomize.py module in your python path,
-            |or in your python installation, that is printing to standard output"""
-          throw new SparkException(exceptionMessage.stripMargin)
+            |or in your python installation, that is printing to standard output""".stripMargin
+          throw new SparkException(exceptionMessage)
         }
 
         // Redirect daemon stdout and stderr
@@ -334,10 +334,10 @@ private[spark] class PythonWorkerFactory(
               |  $formattedStderr
               |PYTHONPATH was:
               |  $pythonPath
-              |$e"""
+              |$e""".stripMargin
 
             // Append error message from python daemon, but keep original stack trace
-            val wrappedException = new SparkException(errorMessage.stripMargin)
+            val wrappedException = new SparkException(errorMessage)
             wrappedException.setStackTrace(e.getStackTrace)
             throw wrappedException
           } else {

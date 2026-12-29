@@ -21,6 +21,7 @@ import org.apache.spark.SparkFunSuite
 import org.apache.spark.sql.catalyst.InternalRow
 import org.apache.spark.sql.catalyst.expressions.codegen.{CodegenContext, CodegenFallback, ExprCode}
 import org.apache.spark.sql.catalyst.expressions.codegen.Block._
+import org.apache.spark.sql.catalyst.expressions.codegen.TestBlocks._
 import org.apache.spark.sql.catalyst.util.{ArrayBasedMapData, GenericArrayData}
 import org.apache.spark.sql.types.{DataType, IntegerType, MapType}
 
@@ -63,7 +64,7 @@ case class BadCodegenExpression() extends LeafExpression {
       code"""
         |int some_variable = 11;
         |int ${ev.value} = 10;
-      """.stripMargin)
+      """.stripMarginForTests)
   }
   override def dataType: DataType = IntegerType
 }
@@ -93,7 +94,7 @@ case class BadCodegenAndEvalExpression() extends LeafExpression {
       code"""
             |int ${ev.value} = 10;
             |throw new NoSuchElementException("compile failed!");
-      """.stripMargin)
+      """.stripMarginForTests)
   }
   override def dataType: DataType = IntegerType
 }

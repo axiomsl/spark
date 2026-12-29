@@ -141,7 +141,8 @@ trait Block extends TreeNode[Block] with JavaCode {
 
   // Returns java code string for this code block.
   override def toString: String = _marginChar match {
-    case Some(c) => code.stripMargin(c).trim
+    // strip-margin-remover strips the margin of every code"" literal at compile time.
+    case Some(_) => code.trim
     case _ => code.trim
   }
 

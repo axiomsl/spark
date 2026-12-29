@@ -227,14 +227,21 @@ case class CachedRDDBuilder(
   }
 
   def cachedColumnBuffers: RDD[CachedBatch] = {
-    if (_cachedColumnBuffers == null) {
+    // Read the field once: a second read after the check can see the null that a concurrent
+    // `clearCache` stores (SPARK-53435). This path stays lock-free once the buffers are built.
+    val buffers = _cachedColumnBuffers
+    if (buffers != null) {
+      buffers
+    } else {
       synchronized {
+        // `clearCache` nulls the field only while holding this monitor, so the value assigned or
+        // found here is the one returned.
         if (_cachedColumnBuffers == null) {
           _cachedColumnBuffers = buildBuffers()
         }
+        _cachedColumnBuffers
       }
     }
-    _cachedColumnBuffers
   }
 
   def clearCache(blocking: Boolean = false): Unit = {

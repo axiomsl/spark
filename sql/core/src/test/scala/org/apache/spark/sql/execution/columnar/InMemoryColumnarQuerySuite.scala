@@ -19,7 +19,8 @@ package org.apache.spark.sql.execution.columnar
 
 import java.nio.charset.StandardCharsets
 import java.sql.{Date, Timestamp}
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.{Callable, CountDownLatch, Executors, TimeUnit}
+import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 
 import org.apache.spark.rdd.RDD
 import org.apache.spark.sql.{QueryTest, Row}
@@ -28,7 +29,7 @@ import org.apache.spark.sql.catalyst.expressions.{Attribute, AttributeReference,
 import org.apache.spark.sql.catalyst.plans.physical.HashPartitioning
 import org.apache.spark.sql.classic.DataFrame
 import org.apache.spark.sql.columnar.CachedBatch
-import org.apache.spark.sql.execution.{FilterExec, InputAdapter, WholeStageCodegenExec}
+import org.apache.spark.sql.execution.{FilterExec, InputAdapter, LeafExecNode, WholeStageCodegenExec}
 import org.apache.spark.sql.execution.adaptive.AdaptiveSparkPlanHelper
 import org.apache.spark.sql.functions._
 import org.apache.spark.sql.internal.SQLConf
@@ -47,6 +48,20 @@ class TestCachedBatchSerializer(
       storageLevel: StorageLevel,
       conf: SQLConf): RDD[CachedBatch] = {
     convertForCacheInternal(input, schema, batchSize, useCompression)
+  }
+}
+
+/** A leaf whose `execute()` blocks until released, standing in for an adaptive plan being built. */
+case class BlockingLeafExec(started: CountDownLatch, release: CountDownLatch)
+  extends LeafExecNode {
+
+  override val output: Seq[Attribute] = Seq(AttributeReference("id", LongType, nullable = false)())
+
+  override protected def doExecute(): RDD[InternalRow] = {
+    started.countDown()
+    release.await()
+    // One partition that is never materialized, so the built RDD does not count as loaded.
+    sparkContext.parallelize(Seq.empty[InternalRow], 1)
   }
 }
 
@@ -619,5 +634,72 @@ class InMemoryColumnarQuerySuite extends QueryTest
     cachedRDDBuilder.clearCache()
 
     assert(exceptionCnt.get == 0)
+  }
+
+  test("cachedColumnBuffers must not return null while clearCache runs concurrently") {
+    val qe = spark.range(1).queryExecution
+    val builder = CachedRDDBuilder(
+      new TestCachedBatchSerializer(true, 1), MEMORY_ONLY, qe.executedPlan, None, qe.logical)
+    val nullReads = new AtomicInteger
+    val reads = new AtomicLong
+    @volatile var stopped = false
+
+    val reader: Runnable = () => {
+      while (!stopped) {
+        if (builder.cachedColumnBuffers == null) nullReads.incrementAndGet()
+        reads.incrementAndGet()
+      }
+    }
+    val clearer: Runnable = () => {
+      while (!stopped) builder.clearCache()
+    }
+
+    val pool = Executors.newFixedThreadPool(4)
+    try {
+      val tasks = Seq(reader, reader, clearer, clearer).map(r => pool.submit(r))
+      Thread.sleep(5000L)
+      stopped = true
+      tasks.foreach(_.get(30, TimeUnit.SECONDS))
+    } finally {
+      stopped = true
+      pool.shutdownNow()
+      builder.clearCache()
+    }
+    assert(nullReads.get == 0,
+      s"cachedColumnBuffers returned null ${nullReads.get} times in ${reads.get} reads")
+  }
+
+  test("isCachedColumnBuffersLoaded must not wait for a build in progress") {
+    val buildStarted = new CountDownLatch(1)
+    val releaseBuild = new CountDownLatch(1)
+    val qe = spark.range(1).queryExecution
+    val builder = CachedRDDBuilder(
+      new TestCachedBatchSerializer(true, 1),
+      MEMORY_ONLY,
+      BlockingLeafExec(buildStarted, releaseBuild),
+      None,
+      qe.logical)
+
+    val pool = Executors.newFixedThreadPool(2)
+    try {
+      // `cachedColumnBuffers` runs `execute()` of the plan, which blocks until released.
+      val build = pool.submit(new Callable[RDD[CachedBatch]] {
+        override def call(): RDD[CachedBatch] = builder.cachedColumnBuffers
+      })
+      assert(buildStarted.await(10, TimeUnit.SECONDS))
+
+      val probe = pool.submit(new Callable[Boolean] {
+        override def call(): Boolean = builder.isCachedColumnBuffersLoaded
+      })
+      assert(!probe.get(10, TimeUnit.SECONDS))
+
+      releaseBuild.countDown()
+      assert(build.get(10, TimeUnit.SECONDS) != null)
+      assert(!builder.isCachedColumnBuffersLoaded)
+    } finally {
+      releaseBuild.countDown()
+      pool.shutdownNow()
+      builder.clearCache()
+    }
   }
 }
