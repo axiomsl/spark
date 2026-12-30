@@ -56,7 +56,7 @@
     <repository>
       <id>il-axiomsl</id>
       <name>AXIOM</name>
-      <url>https://il-spark-nexus.axiomsl.nasdaq.com/nexus/content/repositories/spark-releases/</url>
+      <url>https://il-spark-nexus.axiomsl.nasdaq.com/repository/spark-releases/</url>
     </repository>
   </distributionManagement>
 
@@ -358,7 +358,7 @@
       -->
       <id>il-axiomsl-internal</id>
       <name>AXIOM internal</name>
-      <url>https://il-spark-nexus.axiomsl.nasdaq.com/nexus/content/repositories/internal/</url>
+      <url>https://il-spark-nexus.axiomsl.nasdaq.com/repository/internal/</url>
       <releases>
         <enabled>true</enabled>
       </releases>
